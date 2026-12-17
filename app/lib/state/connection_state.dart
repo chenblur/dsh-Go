@@ -55,6 +55,7 @@ class HostConnection {
   /// Built on read, so it follows a language switch on a live connection.
   String get label => _label ?? hostLabel(kind, name);
   final bool isLocal;
+  bool get isThisComputer => kind == HostKind.computer && hostId == HostRef.thisComputer.id;
   final HostKind kind;
   final String? hostId;
 

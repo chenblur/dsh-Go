@@ -464,7 +464,7 @@ class _SettingsOverviewState extends ConsumerState<SettingsOverview> {
     final engine = EngineStatusView.of(runtime);
     final colors = DshColors.of(context);
     final active = ref.watch(activeHostProvider);
-    final remoteOnly = runtime.status.runtimeMissing && !active.isLocal;
+    final remoteOnly = runtime.status.runtimeMissing && !active.isLocal && !active.isThisComputer;
 
     // The account's wallets when signed in; otherwise the key's balance.
     final money = account.signedIn && wallets != null ? balanceFromAccount(wallets) : balance.balance;

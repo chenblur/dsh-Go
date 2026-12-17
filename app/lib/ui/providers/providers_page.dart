@@ -137,7 +137,9 @@ String? _summary(
   final remote = !conn.isLocal;
   final bool deepSeek;
   if (remote) {
-    deepSeek = catalogHasDeepSeek(ref.watch(modelCatalogProvider).value);
+    deepSeek =
+        catalogHasDeepSeek(ref.watch(modelCatalogProvider).value) ||
+        (conn.isThisComputer && ref.watch(accountProvider.select((s) => s.signedIn)));
   } else {
     final account = ref.watch(accountProvider);
     deepSeek = account.signedIn || ref.watch(settingsProvider.select((s) => s.hasApiKey));
@@ -174,7 +176,7 @@ class _OfficialAccounts extends ConsumerWidget {
     final l10n = context.l10n;
     final conn = ref.watch(activeConnectionProvider).value;
     final Widget row;
-    if (conn != null && !conn.isLocal) {
+    if (conn != null && !conn.isLocal && !conn.isThisComputer) {
       final ready = catalogHasDeepSeek(ref.watch(modelCatalogProvider).value);
       row = ListPageRow(
         leading: const Monogram('DeepSeek'),
@@ -191,6 +193,10 @@ class _OfficialAccounts extends ConsumerWidget {
           StatusTone.ok,
         ),
         AccountPhase.signingIn => (l10n.engineProvidersSigningIn, StatusTone.busy),
+        _ when conn?.isThisComputer == true && catalogHasDeepSeek(ref.watch(modelCatalogProvider).value) => (
+          l10n.engineFieldConfigured,
+          StatusTone.ok,
+        ),
         _ when settings.hasApiKey => ('API Key · ${maskApiKey(settings.apiKey)}', StatusTone.ok),
         _ => (l10n.engineProvidersSignInOrKey, StatusTone.idle),
       };

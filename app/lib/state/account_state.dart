@@ -19,11 +19,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../l10n/l10n.dart';
+import '../remote/computer/computer_link.dart';
 import '../runtime/local_footprint.dart';
 import '../runtime/runtime_bridge.dart';
 import '../runtime/runtime_state.dart';
 import 'account_api.dart';
 import 'connection_state.dart';
+import 'hosts_state.dart';
 import 'read_list_epoch.dart';
 
 export 'account_api.dart';
@@ -32,9 +34,20 @@ export 'account_api.dart';
 
 /// Account API of the on-device engine; null until it is running and connected.
 ///
-/// Only the local engine qualifies: the browser on this phone must reach the
-/// Host's `/oauth/callback`, and a remote Host's loopback is not reachable.
+/// Desktop's own DSH runs on loopback but uses a computer link. Never follow
+/// the active host here: a paired computer can have a loopback forward too.
 final accountApiProvider = Provider<AccountApi?>((ref) {
+  if (ref.watch(defaultHostProvider).isThisComputer) {
+    final client = ref.watch(
+      remoteConnectionProvider(HostRef.thisComputer).select((value) {
+        final conn = value.value;
+        return conn != null && conn.isThisComputer && conn.hasDsh ? conn.client : null;
+      }),
+    );
+    if (client == null) return null;
+    final origin = loopbackCallbackOrigin(client.connection.baseUri.toString());
+    return origin == null ? null : DshAccountApi(client, callbackOrigin: origin);
+  }
   final conn = ref.watch(localConnectionProvider).value;
   if (conn == null || !conn.isLocal) return null;
   final origin = loopbackCallbackOrigin(ref.read(localRuntimeProvider).status.baseUrl);
@@ -614,14 +627,39 @@ class AccountController extends Notifier<AccountState> {
   Future<void> _start(_Run run) async {
     // Nothing to wait 90 s for: say so at once. (The runtime's state lives
     // as long as the app; without it there is no report to go by.)
-    if (ref.exists(localRuntimeProvider) && ref.read(localRuntimeProvider).status.runtimeMissing) {
+    final desktop = ref.read(defaultHostProvider).isThisComputer;
+    if (!desktop && ref.exists(localRuntimeProvider) && ref.read(localRuntimeProvider).status.runtimeMissing) {
       _fail(run, const SignInFailure(SignInFailureKind.noRuntime));
       return;
     }
     try {
-      await ref.read(accountEngineStarterProvider)();
+      if (desktop) {
+        // Opening the link starts an installed DSH. Retry on an agents-only
+        // link if the first launch failed, without triggering an install.
+        final conn = await ref.read(remoteConnectionProvider(HostRef.thisComputer).future).timeout(engineWait);
+        if (!ref.mounted || !identical(_run, run)) return;
+        if (conn == null || !conn.isThisComputer) {
+          _fail(run, const SignInFailure(SignInFailureKind.engine));
+          return;
+        }
+        if (!conn.hasDsh) {
+          final link = ref.read(hostLinkProvider(HostRef.thisComputer));
+          if (link is! ComputerLink || !link.dshInstalled) {
+            _fail(run, const SignInFailure(SignInFailureKind.engine));
+            return;
+          }
+          await link.useDsh();
+          if (!ref.mounted || !identical(_run, run)) return;
+        }
+      } else {
+        await ref.read(accountEngineStarterProvider)();
+      }
     } catch (_) {
-      // The wait below reports an engine that never comes up.
+      if (desktop) {
+        _fail(run, const SignInFailure(SignInFailureKind.engine));
+        return;
+      }
+      // The wait below reports a mobile engine that never comes up.
     }
     final AccountApi api;
     try {
